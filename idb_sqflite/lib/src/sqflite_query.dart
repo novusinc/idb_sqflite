@@ -2,7 +2,6 @@
 
 import 'package:idb_shim/idb_client.dart';
 
-import 'package:idb_sqflite/src/sqflite_database.dart';
 import 'package:idb_sqflite/src/sqflite_error.dart';
 import 'package:idb_sqflite/src/sqflite_transaction.dart';
 import 'package:idb_sqflite/src/sqflite_utils.dart';
@@ -15,10 +14,8 @@ import 'idb_import.dart';
 ///
 /// Probed once per database, in [transaction] so that no other connection is
 /// involved, as `sqfliteSupportsJsonExtract` does.
-Future<bool> sqfliteSupportsRowValues(
-  IdbDatabaseSqflite database,
-  IdbTransactionSqflite transaction,
-) async {
+Future<bool> sqfliteSupportsRowValues(IdbTransactionSqflite transaction) async {
+  var database = transaction.idbDatabaseSqflite;
   var supported = database.supportsRowValues;
   if (supported != null) {
     return supported;
@@ -193,10 +190,7 @@ class SqfliteSelectQuery extends SqfliteQuery {
   /// such range does not need to know, and does not probe.
   Future<void> chooseRangeForm(IdbTransactionSqflite transaction) async {
     if (compositeKey && keyOrKeyRange is KeyRange) {
-      rowValues = await sqfliteSupportsRowValues(
-        transaction.database as IdbDatabaseSqflite,
-        transaction,
-      );
+      rowValues = await sqfliteSupportsRowValues(transaction);
     }
   }
 

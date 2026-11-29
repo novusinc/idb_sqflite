@@ -205,10 +205,7 @@ Future<List<Map<String, Object?>>> sqfliteJoinedRows({
   var rowValues =
       range != null &&
       source.compositeKey &&
-      await sqfliteSupportsRowValues(
-        transaction!.database as IdbDatabaseSqflite,
-        transaction,
-      );
+      await sqfliteSupportsRowValues(transaction!);
   return sqfliteJoinExecute(
     transaction,
     sqfliteJoinStatement(
