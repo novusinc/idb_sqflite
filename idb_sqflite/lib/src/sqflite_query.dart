@@ -142,7 +142,8 @@ class SqfliteSelectQuery extends SqfliteQuery {
        );
 
   /// Whether a composite key range is written as row values,
-  /// `(k1, k2) >= (?, ?)`. Set by [chooseRangeForm].
+  /// `(k1, k2) >= (?, ?)` (the default on sqlite 3.15 and later), rather than
+  /// as the older expansion. Set by [chooseRangeForm].
   bool rowValues = false;
 
   /// Columns
@@ -325,13 +326,14 @@ class SqfliteSelectQuery extends SqfliteQuery {
   /// bound if [lower], else the upper bound, excluding [values] itself if
   /// [open].
   ///
-  /// Written as a row value comparison, `(k1, k2) >= (?, ?)`, if [rowValues],
-  /// else as the equivalent `(k1 > ?) OR (k1 = ? AND (k2 >= ?))`.
-  ///
-  /// Both select the same rows. With bound parameters, sqlite 3.15 and later
-  /// reads and sorts the whole range to answer the second, so even `LIMIT 5`
-  /// slows down as the table grows. The first is one index seek that `LIMIT`
-  /// can stop early. It needs sqlite 3.15, so older versions keep the second.
+  /// Two forms select the same rows:
+  /// - Row values, `(k1, k2) >= (?, ?)`, used when [rowValues] is true, which
+  ///   is the case on sqlite 3.15 and later. It is one index seek that `LIMIT`
+  ///   can stop early.
+  /// - The expansion, `(k1 > ?) OR (k1 = ? AND (k2 >= ?))`, the fallback for
+  ///   older sqlite, which has no row values. It is avoided on 3.15 and later
+  ///   because, with bound parameters, sqlite reads and sorts the whole range
+  ///   to answer it, so even `LIMIT 5` slows down as the table grows.
   String _lexicographicWhere(
     List<Object> values, {
     required bool open,
