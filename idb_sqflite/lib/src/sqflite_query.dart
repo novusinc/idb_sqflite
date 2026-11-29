@@ -141,8 +141,8 @@ class SqfliteSelectQuery extends SqfliteQuery {
          integerKeys: integerKeys,
        );
 
-  /// Whether a range of a composite key is written as a row value comparison,
-  /// `(k1, k2) >= (?, ?)`. Set by [execute] from what the database supports.
+  /// Whether a composite key range is written as row values,
+  /// `(k1, k2) >= (?, ?)`. Set by [chooseRangeForm].
   bool rowValues = false;
 
   /// Columns
@@ -184,10 +184,9 @@ class SqfliteSelectQuery extends SqfliteQuery {
   /// Built during buildParameters
   List<Object>? sqlWhereArgs;
 
-  /// Decides, before [buildParameters], how a range of a composite key is
-  /// written: as row values when the sqlite of the database supports them (see
-  /// [sqfliteSupportsRowValues]), as the expansion otherwise. A query with no
-  /// such range does not need to know, and does not probe.
+  /// Sets [rowValues] before [buildParameters]: true if the database supports
+  /// row values (see [sqfliteSupportsRowValues]). Queries without a composite
+  /// key range skip the probe.
   Future<void> chooseRangeForm(IdbTransactionSqflite transaction) async {
     if (compositeKey && keyOrKeyRange is KeyRange) {
       rowValues = await sqfliteSupportsRowValues(transaction);
@@ -322,16 +321,17 @@ class SqfliteSelectQuery extends SqfliteQuery {
     return _lexicographicWhere(values, open: open, lower: lower, args: args);
   }
 
-  /// (k1 > ?) OR (k1 = ? AND (k2 >= ?)) for the first key columns, or, with
-  /// [rowValues], `(k1, k2) >= (?, ?)`.
+  /// One bound of a composite key range, compared column by column: the lower
+  /// bound if [lower], else the upper bound, excluding [values] itself if
+  /// [open].
   ///
-  /// The two mean the same. The expansion is planned by sqlite 3.15 and later
-  /// as a union of index lookups followed by a sort of every row in the range
-  /// when the values are bound parameters, which no `LIMIT` shortens (the five
-  /// smallest keys of a range cost as much as all of it, milliseconds that grow
-  /// with the table). The row value comparison is one index seek, which a
-  /// `LIMIT` stops early, wherever in the table the bound is. It needs sqlite
-  /// 3.15, so the expansion stays for older ones.
+  /// Written as a row value comparison, `(k1, k2) >= (?, ?)`, if [rowValues],
+  /// else as the equivalent `(k1 > ?) OR (k1 = ? AND (k2 >= ?))`.
+  ///
+  /// Both select the same rows. With bound parameters, sqlite 3.15 and later
+  /// reads and sorts the whole range to answer the second, so even `LIMIT 5`
+  /// slows down as the table grows. The first is one index seek that `LIMIT`
+  /// can stop early. It needs sqlite 3.15, so older versions keep the second.
   String _lexicographicWhere(
     List<Object> values, {
     required bool open,
