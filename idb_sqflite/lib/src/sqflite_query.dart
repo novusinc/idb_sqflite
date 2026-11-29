@@ -2,12 +2,35 @@
 
 import 'package:idb_shim/idb_client.dart';
 
+import 'package:idb_sqflite/src/sqflite_database.dart';
 import 'package:idb_sqflite/src/sqflite_error.dart';
 import 'package:idb_sqflite/src/sqflite_transaction.dart';
 import 'package:idb_sqflite/src/sqflite_utils.dart';
 import 'package:sqflite_common/utils/utils.dart';
 
 import 'idb_import.dart';
+
+/// Whether the sqlite of this database compares row values, `(a, b) >= (?, ?)`,
+/// which sqlite 3.15 added (Android before 8 has older ones).
+///
+/// Probed once per database, in [transaction] so that no other connection is
+/// involved, as `sqfliteSupportsJsonExtract` does.
+Future<bool> sqfliteSupportsRowValues(
+  IdbDatabaseSqflite database,
+  IdbTransactionSqflite transaction,
+) async {
+  var supported = database.supportsRowValues;
+  if (supported != null) {
+    return supported;
+  }
+  try {
+    await transaction.rawQuery('SELECT (1, 2) >= (1, 2)', null);
+    supported = true;
+  } catch (_) {
+    supported = false;
+  }
+  return database.supportsRowValues = supported;
+}
 
 /// Sql query
 class SqfliteQuery {
@@ -121,6 +144,10 @@ class SqfliteSelectQuery extends SqfliteQuery {
          integerKeys: integerKeys,
        );
 
+  /// Whether a range of a composite key is written as a row value comparison,
+  /// `(k1, k2) >= (?, ?)`. Set by [execute] from what the database supports.
+  bool rowValues = false;
+
   /// Columns
   List<String> columns;
   final String _sqlTableName;
@@ -159,6 +186,19 @@ class SqfliteSelectQuery extends SqfliteQuery {
 
   /// Built during buildParameters
   List<Object>? sqlWhereArgs;
+
+  /// Decides, before [buildParameters], how a range of a composite key is
+  /// written: as row values when the sqlite of the database supports them (see
+  /// [sqfliteSupportsRowValues]), as the expansion otherwise. A query with no
+  /// such range does not need to know, and does not probe.
+  Future<void> chooseRangeForm(IdbTransactionSqflite transaction) async {
+    if (compositeKey && keyOrKeyRange is KeyRange) {
+      rowValues = await sqfliteSupportsRowValues(
+        transaction.database as IdbDatabaseSqflite,
+        transaction,
+      );
+    }
+  }
 
   /// Build the parameters
   void buildParameters() {
@@ -288,7 +328,16 @@ class SqfliteSelectQuery extends SqfliteQuery {
     return _lexicographicWhere(values, open: open, lower: lower, args: args);
   }
 
-  /// (k1 > ?) OR (k1 = ? AND (k2 >= ?)) for the first key columns.
+  /// (k1 > ?) OR (k1 = ? AND (k2 >= ?)) for the first key columns, or, with
+  /// [rowValues], `(k1, k2) >= (?, ?)`.
+  ///
+  /// The two mean the same. The expansion is planned by sqlite 3.15 and later
+  /// as a union of index lookups followed by a sort of every row in the range
+  /// when the values are bound parameters, which no `LIMIT` shortens (the five
+  /// smallest keys of a range cost as much as all of it, milliseconds that grow
+  /// with the table). The row value comparison is one index seek, which a
+  /// `LIMIT` stops early, wherever in the table the bound is. It needs sqlite
+  /// 3.15, so the expansion stays for older ones.
   String _lexicographicWhere(
     List<Object> values, {
     required bool open,
@@ -296,6 +345,12 @@ class SqfliteSelectQuery extends SqfliteQuery {
     required List<Object> args,
   }) {
     var operator = lower ? '>' : '<';
+    if (rowValues && values.length > 1) {
+      var columns = keyColumns.sublist(0, values.length).join(', ');
+      var marks = List.filled(values.length, '?').join(', ');
+      args.addAll(values);
+      return '($columns) ${open ? operator : '$operator='} ($marks)';
+    }
     var sb = StringBuffer();
     for (var i = 0; i < values.length; i++) {
       var column = keyColumns[i];
@@ -321,11 +376,12 @@ class SqfliteSelectQuery extends SqfliteQuery {
   /// Execute the query
   Future<List<Map<String, Object?>>> execute(
     IdbTransactionSqflite? transaction,
-  ) {
+  ) async {
+    await chooseRangeForm(transaction!);
     buildParameters();
 
     //var sqlArgs = [encodeKey(key)];
-    return transaction!.query(
+    return transaction.query(
       _sqlTableName,
       columns: columns,
       where: sqlWhere,
