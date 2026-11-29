@@ -545,6 +545,7 @@ class IdbObjectStoreSqflite
         compositeKey: isPrimaryCompositeKey,
         integerKeys: autoIncrement,
       );
+      await query.chooseRangeForm(transaction);
       query.buildParameters();
       await transaction.batch((batch) {
         for (var index in _indecies) {

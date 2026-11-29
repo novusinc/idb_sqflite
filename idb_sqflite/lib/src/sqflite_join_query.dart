@@ -201,21 +201,28 @@ Future<List<Map<String, Object?>>> sqfliteJoinedRows({
   bool withValue = true,
   bool withJoinedValue = true,
   bool joinAlwaysNeeded = false,
-}) => sqfliteJoinExecute(
-  transaction,
-  sqfliteJoinStatement(
-    source: source,
-    target: target,
-    range: range,
-    direction: direction,
-    offset: offset,
-    limit: limit,
-    inner: inner,
-    withValue: withValue,
-    withJoinedValue: withJoinedValue,
-    joinAlwaysNeeded: joinAlwaysNeeded,
-  ),
-);
+}) async {
+  var rowValues =
+      range != null &&
+      source.compositeKey &&
+      await sqfliteSupportsRowValues(transaction!);
+  return sqfliteJoinExecute(
+    transaction,
+    sqfliteJoinStatement(
+      source: source,
+      target: target,
+      range: range,
+      direction: direction,
+      offset: offset,
+      limit: limit,
+      inner: inner,
+      withValue: withValue,
+      withJoinedValue: withJoinedValue,
+      joinAlwaysNeeded: joinAlwaysNeeded,
+      rowValues: rowValues,
+    ),
+  );
+}
 
 /// The statement [sqfliteJoinedRows] runs.
 ///
@@ -233,6 +240,7 @@ SqfliteJoinStatement sqfliteJoinStatement({
   bool withValue = true,
   bool withJoinedValue = true,
   bool joinAlwaysNeeded = false,
+  bool rowValues = false,
 }) {
   direction ??= idbDirectionNext;
 
@@ -246,7 +254,8 @@ SqfliteJoinStatement sqfliteJoinStatement({
     direction,
     compositeKey: source.compositeKey,
     integerKeys: source.integerKeys,
-  )..buildParameters();
+  )..rowValues = rowValues;
+  query.buildParameters();
 
   var joinKeySql = source.keyExpression;
   // Matching at most one row, the join only has to be resolved when the

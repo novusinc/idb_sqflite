@@ -86,6 +86,10 @@ class IdbDatabaseSqflite extends IdbDatabaseBase with DatabaseWithMetaMixin {
   /// probed. See `sqfliteSupportsJsonExtract`.
   bool? supportsJsonExtract;
 
+  /// Whether the sqlite of this database compares row values, `(a, b) >= (?, ?)`
+  /// (sqlite 3.15), null until probed. See `sqfliteSupportsRowValues`.
+  bool? supportsRowValues;
+
   /// apply schema changes
   ///
   /// The changes made since the last call (the last request of the version
