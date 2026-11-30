@@ -41,6 +41,10 @@ class IdbTransactionSqflite extends IdbTransactionBase
   /// (a cursor opened right after it) starts.
   final requestLock = Lock();
 
+  /// The look, once in this transaction, at whether another connection upgraded
+  /// the database since this one opened it (see `IdbObjectStoreSqflite`).
+  Future<void>? versionChecked;
+
   /// Database
   IdbDatabaseSqflite get idbDatabaseSqflite => database as IdbDatabaseSqflite;
 
