@@ -159,48 +159,27 @@ class IdbObjectStoreSqflite
       transaction.requestLock.synchronized(() => _checkStore(computation));
 
   Future<T> _checkStore<T>(Future<T> Function() computation) async {
-    // this is also an indicator
-    //if (!ready) {
-    // Make sure the db was not upgrade
-    // TODO do this at the beginning of each transaction
-
     // More complex during open, the user might start reading a freshly created
     // store so let's support that by applying schema changes progressively
-    if (transaction is IdbOpenTransactionSqflite) {
+    final opening = transaction is IdbOpenTransactionSqflite;
+    if (opening) {
       await database.applySchemaChanges(
         transaction as IdbOpenTransactionSqflite,
       );
     }
 
-    _lazyPrepare ??= transaction
-        .query(
-          versionTable,
-          columns: [versionField],
-          where: '$versionField > ?',
-          whereArgs: [database.version],
-        ) // TODO investigate why null in put_read_in_open_transaction
-        .then((list) async {
-          if (list.isNotEmpty) {
-            // Send an onVersionChange event
-            //Map map = rs.rows.first; - BUG dart, first is null:
-            Map map = list.first;
-            var newVersion = map[versionField] as int?;
-            if (database.onVersionChangeCtlr != null) {
-              database.onVersionChangeCtlr!.add(
-                IdbVersionChangeEventSqflite(
-                  database,
-                  database.version,
-                  newVersion!,
-                ),
-              );
-            }
-            throw StateError(
-              'database upgraded from ${database.version} to $newVersion',
-            );
-          }
-        });
+    // Make sure the db was not upgraded by another connection since it was
+    // opened. Once a transaction: while it runs it holds the database (sqflite
+    // begins it IMMEDIATE), so no other connection can change the version
+    // meanwhile, and a look for each store was a statement each for nothing
+    // (four of the twenty-one a write made through cellar_idb). In the open
+    // transaction the version itself changes, so it is looked at for each store
+    // as before.
+    final checked = opening
+        ? (_lazyPrepare ??= _checkVersion())
+        : (transaction.versionChecked ??= _checkVersion());
 
-    return _lazyPrepare!.then((_) async {
+    return checked.then((_) async {
       try {
         return await computation();
       } catch (e) {
@@ -209,6 +188,36 @@ class IdbObjectStoreSqflite
       }
     });
   }
+
+  /// Throws, and tells onVersionChange, if another connection upgraded the
+  /// database since this one opened it.
+  Future<void> _checkVersion() => transaction
+      .query(
+        versionTable,
+        columns: [versionField],
+        where: '$versionField > ?',
+        whereArgs: [database.version],
+      ) // TODO investigate why null in put_read_in_open_transaction
+      .then((list) async {
+        if (list.isNotEmpty) {
+          // Send an onVersionChange event
+          //Map map = rs.rows.first; - BUG dart, first is null:
+          Map map = list.first;
+          var newVersion = map[versionField] as int?;
+          if (database.onVersionChangeCtlr != null) {
+            database.onVersionChangeCtlr!.add(
+              IdbVersionChangeEventSqflite(
+                database,
+                database.version,
+                newVersion!,
+              ),
+            );
+          }
+          throw StateError(
+            'database upgraded from ${database.version} to $newVersion',
+          );
+        }
+      });
 
   // Convenient access to all indecies
   Iterable<IdbIndexSqflite> get _indecies =>
