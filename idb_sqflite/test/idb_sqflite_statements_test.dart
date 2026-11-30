@@ -7,11 +7,13 @@ import 'package:sqflite_common/sqflite_logger.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
 import 'package:test/test.dart';
 
-/// The look at whether another connection upgraded the database: once a transaction,
-/// however many stores it uses, and an upgrade is still found.
+/// What a write costs in statements: the look at whether another connection upgraded
+/// the database once a transaction, however many stores it uses (and an upgrade still
+/// found); and a record's index rows in one batch, however many indexes its store has.
 void main() {
   ffi.sqfliteFfiInit();
   final statements = <String>[];
+  var batches = 0;
   // The logger is sqflite's way to see each statement; it is marked experimental.
   // ignore: experimental_member_use
   final logged = SqfliteDatabaseFactoryLogger(
@@ -20,6 +22,7 @@ void main() {
       type: SqfliteDatabaseFactoryLoggerType.all,
       log: (event) {
         if (event is SqfliteLoggerSqlEvent) statements.add(event.sql);
+        if (event is SqfliteLoggerBatchEvent) batches++;
       },
     ),
   );
@@ -102,6 +105,42 @@ void main() {
       // is so before this change too, and is left for a change of its own.)
       expect(error, isNotNull);
       first.close();
+    },
+  );
+
+  test(
+    "puts a record's index rows in one batch, new or overwritten, and they are found",
+    () async {
+      final name = 'indexes_${dbIndex++}.db';
+      await factory.deleteDatabase(name);
+      final db = await factory.open(
+        name,
+        version: 1,
+        onUpgradeNeeded: (e) {
+          e.database.createObjectStore('r', keyPath: 'id')
+            ..createIndex('byA', 'a')
+            ..createIndex('byB', 'b')
+            ..createIndex('byC', 'c');
+        },
+      );
+      batches = 0;
+      var txn = db.transaction('r', idbModeReadWrite);
+      await txn.objectStore('r').put({'id': 1, 'a': 'x', 'b': 2, 'c': 'z'});
+      await txn.completed;
+      expect(batches, 1, reason: 'a new record');
+      batches = 0;
+      txn = db.transaction('r', idbModeReadWrite);
+      await txn.objectStore('r').put({'id': 1, 'a': 'y', 'b': 3, 'c': 'z'});
+      await txn.completed;
+      expect(batches, 1, reason: 'an overwrite');
+      final read = db.transaction('r', idbModeReadOnly);
+      final store = read.objectStore('r');
+      expect(await store.index('byA').getKey('y'), 1);
+      expect(await store.index('byA').getKey('x'), isNull);
+      expect(await store.index('byB').getKey(3), 1);
+      expect(await store.index('byC').getKey('z'), 1);
+      await read.completed;
+      db.close();
     },
   );
 }

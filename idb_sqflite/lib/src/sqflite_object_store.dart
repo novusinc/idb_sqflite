@@ -334,12 +334,20 @@ class IdbObjectStoreSqflite
       // Add the pk to the map in case it is needed by indexes.
       fixRecordValueWithPk(primaryKey, mapValue);
 
-      // Add the index value for each index for external tables
-      for (var index in _indecies) {
-        var keyValue = mapValue.getKeyValue(index.keyPath);
-        if (keyValue != null) {
-          await index.insertKey(insertId, keyValue);
-        }
+      // Add the index value for each index for external tables: every index in
+      // one batch, one call to sqflite and not one an index (each a round trip
+      // over the platform channel on iOS and Android).
+      final keyed = <(IdbIndexSqflite, Object)>[
+        for (final index in _indecies)
+          if (mapValue.getKeyValue(index.keyPath) case final Object keyValue)
+            (index, keyValue),
+      ];
+      if (keyed.isNotEmpty) {
+        await transaction.batch((batch) {
+          for (final (index, keyValue) in keyed) {
+            index.insertKeyBatch(batch, insertId, keyValue);
+          }
+        });
       }
     }
 
@@ -392,14 +400,18 @@ class IdbObjectStoreSqflite
       return _insertImpl(value, key);
     }
 
-    // Add the index value for each index
-    int? primaryId;
-    for (var index in _indecies) {
-      primaryId ??= await getPrimaryId(key);
-      var keyValue = value is Map
-          ? mapValueAtKeyPath(value, index.keyPath)
-          : null;
-      await index.updateKey(primaryId!, keyValue);
+    // Add the index value for each index, every index in one batch (as above).
+    final indexes = _indecies.toList();
+    if (indexes.isNotEmpty) {
+      final primaryId = (await getPrimaryId(key))!;
+      await transaction.batch((batch) {
+        for (final index in indexes) {
+          final keyValue = value is Map
+              ? mapValueAtKeyPath(value, index.keyPath)
+              : null;
+          index.updateKeyBatch(batch, primaryId, keyValue);
+        }
+      });
     }
 
     return key;

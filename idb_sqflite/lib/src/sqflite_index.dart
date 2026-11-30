@@ -448,13 +448,18 @@ class IdbIndexSqflite
   /// Update a key
   Future updateKey(int primaryId, Object? keyValue) async {
     await transaction!.batch((batch) {
-      batch.delete(
-        sqlIndexTableName,
-        where: '$primaryIdColumnName = ?',
-        whereArgs: [primaryId],
-      );
-      insertKeyBatch(batch, primaryId, keyValue);
+      updateKeyBatch(batch, primaryId, keyValue);
     });
+  }
+
+  /// Update a key in a batch: its rows deleted, and inserted again.
+  void updateKeyBatch(sqflite.Batch batch, int primaryId, Object? keyValue) {
+    batch.delete(
+      sqlIndexTableName,
+      where: '$primaryIdColumnName = ?',
+      whereArgs: [primaryId],
+    );
+    insertKeyBatch(batch, primaryId, keyValue);
   }
 
   /// Delete a key
